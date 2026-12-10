@@ -30,6 +30,25 @@ static const opentracing::string_view opentracing_binary_context_variable_name{
     "opentracing_binary_context"};
 
 //------------------------------------------------------------------------------
+// find_opentracing_context
+//------------------------------------------------------------------------------
+// Finds the context for a request, walking up the main-request chain for
+// subrequests. Genuine subrequests (auth_request, cache background updates,
+// Lua captures) have their own request struct and pool, so the parent
+// request's context is not reachable via get_opentracing_context alone;
+// variable expansion should still see the parent trace. Note: a main
+// request's `main` points to itself, so stop there.
+static OpenTracingContext* find_opentracing_context(
+    ngx_http_request_t* request) {
+  for (auto* r = request; r != nullptr;) {
+    if (auto* context = get_opentracing_context(r)) return context;
+    if (r->main == r) break;
+    r = r->main;
+  }
+  return nullptr;
+}
+
+//------------------------------------------------------------------------------
 // expand_opentracing_context
 //------------------------------------------------------------------------------
 // Extracts the key specified by the variable's suffix and expands to the
@@ -45,7 +64,7 @@ static ngx_int_t expand_opentracing_context_variable(
   opentracing::string_view key{variable_name.data() + prefix_length,
                                variable_name.size() - prefix_length};
 
-  auto context = get_opentracing_context(request);
+  auto context = find_opentracing_context(request);
   // Context can be null if opentracing is set to off. Expand to an empty
   // value instead of failing the request, like a missing key below.
   if (context == nullptr) {
@@ -84,7 +103,7 @@ static ngx_int_t expand_opentracing_context_variable(
 static ngx_int_t expand_opentracing_binary_context_variable(
     ngx_http_request_t* request, ngx_http_variable_value_t* variable_value,
     uintptr_t data) noexcept try {
-  auto context = get_opentracing_context(request);
+  auto context = find_opentracing_context(request);
   if (context == nullptr) {
     // No tracing for this request: expand to an empty value instead of
     // failing the request (see expand_opentracing_context_variable).
