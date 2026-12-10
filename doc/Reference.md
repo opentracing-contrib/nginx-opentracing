@@ -73,11 +73,12 @@ of the span for an NGINX location block.
 ### `opentracing_trust_incoming_span`
 
 - **syntax** `opentracing_trust_incoming_span on|off`
-- **default**: `on`
+- **default**: `off`
 - **context**: `http`, `server`, `location`
 
 Enables or disables using OpenTracing spans from incoming requests as parent for created ones.
-Might be disabled for security reasons.
+Enable only when the caller is trusted (for example a traced service in front of NGINX);
+at the edge, incoming trace headers are client-controlled.
 
 ### `opentracing_tag`
 
