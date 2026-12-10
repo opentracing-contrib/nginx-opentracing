@@ -51,8 +51,10 @@ std::unique_ptr<opentracing::SpanContext> extract_span_context(
   auto carrier_reader = NgxHeaderCarrierReader{request};
   auto span_context_maybe = tracer.Extract(carrier_reader);
   if (!span_context_maybe) {
-    ngx_log_error(
-        NGX_LOG_ERR, request->connection->log, 0,
+    // A missing incoming context is normal (e.g. health checks), not an
+    // error; keep it at debug level to avoid log spam.
+    ngx_log_debug2(
+        NGX_LOG_DEBUG_HTTP, request->connection->log, 0,
         "failed to extract an opentracing span context from request %p: %s",
         request, span_context_maybe.error().message().c_str());
     return nullptr;

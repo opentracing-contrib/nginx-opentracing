@@ -39,7 +39,7 @@ ngx_int_t load_tracer(ngx_log_t* log, const char* tracer_library,
                             std::istreambuf_iterator<char>{}};
   if (!in.good()) {
     ngx_log_error(NGX_LOG_ERR, log, errno,
-                  "Failed to read tracer configuration file %s", &config_file);
+                  "Failed to read tracer configuration file %s", config_file);
     return NGX_ERROR;
   }
 

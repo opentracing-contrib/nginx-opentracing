@@ -46,13 +46,19 @@ static ngx_int_t expand_opentracing_context_variable(
                                variable_name.size() - prefix_length};
 
   auto context = get_opentracing_context(request);
-  // Context can be null if opentracing is set to off.
+  // Context can be null if opentracing is set to off. Expand to an empty
+  // value instead of failing the request, like a missing key below.
   if (context == nullptr) {
     ngx_log_debug2(
         NGX_LOG_DEBUG_EVENT, request->connection->log, 0,
         "failed to expand %V: no OpenTracingContext attached to request %p",
         data, request);
-    return NGX_ERROR;
+    variable_value->len = 0;
+    variable_value->valid = 1;
+    variable_value->no_cacheable = 1;
+    variable_value->not_found = 0;
+    variable_value->data = nullptr;
+    return NGX_OK;
   }
 
   auto span_context_value = context->lookup_span_context_value(request, key);
@@ -80,7 +86,14 @@ static ngx_int_t expand_opentracing_binary_context_variable(
     uintptr_t data) noexcept try {
   auto context = get_opentracing_context(request);
   if (context == nullptr) {
-    throw std::runtime_error{"no OpenTracingContext attached to request"};
+    // No tracing for this request: expand to an empty value instead of
+    // failing the request (see expand_opentracing_context_variable).
+    variable_value->len = 0;
+    variable_value->valid = 1;
+    variable_value->no_cacheable = 1;
+    variable_value->not_found = 0;
+    variable_value->data = nullptr;
+    return NGX_OK;
   }
   auto binary_context = context->get_binary_context(request);
   variable_value->len = binary_context.len;
@@ -94,7 +107,8 @@ static ngx_int_t expand_opentracing_binary_context_variable(
   ngx_log_error(NGX_LOG_ERR, request->connection->log, 0,
                 "failed to expand %s"
                 " for request %p: %s",
-                opentracing_context_variable_name.data(), request, e.what());
+                opentracing_binary_context_variable_name.data(), request,
+                e.what());
   return NGX_ERROR;
 }
 

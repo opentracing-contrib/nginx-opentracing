@@ -28,10 +28,10 @@ ngx_str_t SpanContextQuerier::lookup_value(ngx_http_request_t* request,
   }
 
   auto ngx_key = to_ngx_str(key);
-  ngx_log_error(NGX_LOG_ERR, request->connection->log, 0,
-                "no opentracing context value found for span context key %V "
-                "for request %p",
-                &ngx_key, request);
+  ngx_log_debug2(NGX_LOG_DEBUG_HTTP, request->connection->log, 0,
+                 "no opentracing context value found for span context key %V "
+                 "for request %p",
+                 &ngx_key, request);
   return ngx_str_t();
 }
 

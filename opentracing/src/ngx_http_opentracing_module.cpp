@@ -340,6 +340,9 @@ static char *merge_opentracing_loc_conf(ngx_conf_t *, void *parent,
 
       index++;
     }
+    // Merged tags may be fewer than `conf->tags` originally held (duplicate
+    // keys); shrink the array so stale entries are not applied again.
+    conf->tags->nelts = index;
   }
 
   return NGX_CONF_OK;

@@ -54,6 +54,12 @@ void OpenTracingContext::on_log_request(ngx_http_request_t *request) {
 ngx_str_t OpenTracingContext::lookup_span_context_value(
     ngx_http_request_t *request, opentracing::string_view key) {
   auto trace = find_trace(request);
+  if (trace == nullptr && !traces_.empty()) {
+    // Subrequests without their own trace (e.g. cache background updates
+    // or Lua subrequests with log_subrequest off) propagate the parent
+    // request's context.
+    trace = &traces_[0];
+  }
   if (trace == nullptr) {
     throw std::runtime_error{
         "lookup_span_context_value failed: could not find request trace"};
@@ -67,11 +73,12 @@ ngx_str_t OpenTracingContext::lookup_span_context_value(
 ngx_str_t OpenTracingContext::get_binary_context(
     ngx_http_request_t *request) const {
   auto trace = find_trace(request);
-  if (trace == nullptr) {
-    throw std::runtime_error{
-        "get_binary_context failed: could not find request trace"};
-  }
-  return trace->get_binary_context();
+  if (trace != nullptr) return trace->get_binary_context();
+  // Same fallback as lookup_span_context_value: use the parent request's
+  // trace for subrequests that have none of their own.
+  if (!traces_.empty()) return traces_[0].get_binary_context();
+  throw std::runtime_error{
+      "get_binary_context failed: could not find request trace"};
 }
 
 //------------------------------------------------------------------------------

@@ -292,6 +292,9 @@ char *set_tracer(ngx_conf_t *cf, ngx_command_t *command, void *conf) noexcept
     try {
   auto main_conf = static_cast<opentracing_main_conf_t *>(
       ngx_http_conf_get_module_main_conf(cf, ngx_http_opentracing_module));
+  if (main_conf->tracer_library.data) {
+    return const_cast<char *>("is duplicate");
+  }
   auto values = static_cast<ngx_str_t *>(cf->args->elts);
   main_conf->tracer_library = values[1];
   main_conf->tracer_conf_file = values[2];
