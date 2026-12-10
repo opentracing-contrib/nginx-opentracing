@@ -43,12 +43,6 @@ inline ngx_str_t to_ngx_str(opentracing::string_view s) {
 }
 
 //------------------------------------------------------------------------------
-// to_lower_ngx_str
-//------------------------------------------------------------------------------
-// Convert a std::string to an ngx_str_t and transforms it to lowercase.
-ngx_str_t to_lower_ngx_str(ngx_pool_t *pool, const std::string &s);
-
-//------------------------------------------------------------------------------
 // to_system_timestamp
 //------------------------------------------------------------------------------
 // Converts the epoch denoted by epoch_seconds, epoch_milliseconds to an

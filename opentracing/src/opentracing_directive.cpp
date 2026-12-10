@@ -100,12 +100,10 @@ char *add_opentracing_tag(ngx_conf_t *cf, ngx_array_t *tags, ngx_str_t key,
 }
 
 //------------------------------------------------------------------------------
-// propagate_opentracing_context
+// propagate_context
 //------------------------------------------------------------------------------
-// Sets up headers to be added so that the active span context is propagated
-// upstream when using ngx_http_proxy_module.
-//
-// The directive gets translated to the directives
+// Sets up parameters to be added so that the active span context is
+// propagated upstream. The directive gets translated to directives like
 //
 //      proxy_set_header span_context_key0 $opentracing_context_key0
 //      proxy_set_header span_context_key1 $opentracing_context_key1
@@ -115,144 +113,76 @@ char *add_opentracing_tag(ngx_conf_t *cf, ngx_array_t *tags, ngx_str_t key,
 // where opentracing_context is a prefix variable that expands to the
 // corresponding value of the active span context.
 //
-// The key value of proxy_set_header isn't allowed to be a variable, so the keys
-// used for propagation need to be discovered before this directive is called.
-// (See set_tracer below).
+// The key value of proxy_set_header isn't allowed to be a variable, so the
+// keys used for propagation need to be discovered before this directive is
+// called. (See set_tracer below).
 //
 // This approach was discussed here
 //     http://mailman.nginx.org/pipermail/nginx-devel/2018-March/011008.html
-char *propagate_opentracing_context(ngx_conf_t *cf, ngx_command_t * /*command*/,
-                                    void * /*conf*/) noexcept try {
-  auto main_conf = static_cast<opentracing_main_conf_t *>(
-      ngx_http_conf_get_module_main_conf(cf, ngx_http_opentracing_module));
-  if (!main_conf->tracer_library.data) {
-    ngx_log_error(NGX_LOG_ERR, cf->log, 0,
-                  "opentracing_propagate_context before tracer loaded");
-    return static_cast<char *>(NGX_CONF_ERROR);
-  }
-  if (main_conf->span_context_keys == nullptr) {
-    return static_cast<char *>(NGX_CONF_OK);
-  }
-  auto keys = static_cast<opentracing::string_view *>(
-      main_conf->span_context_keys->elts);
-  auto num_keys = static_cast<int>(main_conf->span_context_keys->nelts);
-
+static char *propagate_context(ngx_conf_t *cf, const char *directive,
+                               const char *label, bool fastcgi) noexcept {
   auto old_args = cf->args;
-
-  ngx_str_t args[] = {ngx_string("proxy_set_header"), ngx_str_t(), ngx_str_t()};
-  ngx_array_t args_array;
-  args_array.elts = static_cast<void *>(&args);
-  args_array.nelts = 3;
-
-  cf->args = &args_array;
-  for (int key_index = 0; key_index < num_keys; ++key_index) {
-    args[1] = ngx_str_t{keys[key_index].size(),
-                        reinterpret_cast<unsigned char *>(
-                            const_cast<char *>(keys[key_index].data()))};
-    args[2] = make_span_context_value_variable(cf->pool, keys[key_index]);
-    auto rcode = opentracing_conf_handler(cf, 0);
-    if (rcode != NGX_OK) {
-      cf->args = old_args;
+  try {
+    auto main_conf = static_cast<opentracing_main_conf_t *>(
+        ngx_http_conf_get_module_main_conf(cf, ngx_http_opentracing_module));
+    if (!main_conf->tracer_library.data) {
+      ngx_log_error(NGX_LOG_ERR, cf->log, 0, "%s before tracer loaded", label);
       return static_cast<char *>(NGX_CONF_ERROR);
     }
+    if (main_conf->span_context_keys == nullptr) {
+      return static_cast<char *>(NGX_CONF_OK);
+    }
+    auto keys = static_cast<opentracing::string_view *>(
+        main_conf->span_context_keys->elts);
+    auto num_keys = static_cast<int>(main_conf->span_context_keys->nelts);
+
+    ngx_str_t args[] = {ngx_str_t(), ngx_str_t(), ngx_str_t()};
+    args[0].len = std::strlen(directive);
+    args[0].data =
+        reinterpret_cast<unsigned char *>(const_cast<char *>(directive));
+    ngx_array_t args_array;
+    args_array.elts = static_cast<void *>(&args);
+    args_array.nelts = 3;
+
+    cf->args = &args_array;
+    for (int key_index = 0; key_index < num_keys; ++key_index) {
+      args[1] =
+          fastcgi ? make_fastcgi_span_context_key(cf->pool, keys[key_index])
+                  : ngx_str_t{keys[key_index].size(),
+                              reinterpret_cast<unsigned char *>(
+                                  const_cast<char *>(keys[key_index].data()))};
+      args[2] = make_span_context_value_variable(cf->pool, keys[key_index]);
+      auto rcode = opentracing_conf_handler(cf, 0);
+      if (rcode != NGX_OK) {
+        cf->args = old_args;
+        return static_cast<char *>(NGX_CONF_ERROR);
+      }
+    }
+    cf->args = old_args;
+    return static_cast<char *>(NGX_CONF_OK);
+  } catch (const std::exception &e) {
+    cf->args = old_args;
+    ngx_log_error(NGX_LOG_ERR, cf->log, 0, "%s failed: %s", label, e.what());
+    return static_cast<char *>(NGX_CONF_ERROR);
   }
-  cf->args = old_args;
-  return static_cast<char *>(NGX_CONF_OK);
-} catch (const std::exception &e) {
-  ngx_log_error(NGX_LOG_ERR, cf->log, 0,
-                "opentracing_propagate_context failed: %s", e.what());
-  return static_cast<char *>(NGX_CONF_ERROR);
 }
 
-//------------------------------------------------------------------------------
-// propagate_fastcgi_opentracing_context
-//------------------------------------------------------------------------------
-char *propagate_fastcgi_opentracing_context(ngx_conf_t *cf,
-                                            ngx_command_t *command,
-                                            void *conf) noexcept try {
-  auto main_conf = static_cast<opentracing_main_conf_t *>(
-      ngx_http_conf_get_module_main_conf(cf, ngx_http_opentracing_module));
-  if (!main_conf->tracer_library.data) {
-    ngx_log_error(NGX_LOG_ERR, cf->log, 0,
-                  "opentracing_fastcgi_propagate_context before tracer loaded");
-    return static_cast<char *>(NGX_CONF_ERROR);
-  }
-  if (main_conf->span_context_keys == nullptr) {
-    return static_cast<char *>(NGX_CONF_OK);
-  }
-  auto keys = static_cast<opentracing::string_view *>(
-      main_conf->span_context_keys->elts);
-  auto num_keys = static_cast<int>(main_conf->span_context_keys->nelts);
-
-  auto old_args = cf->args;
-
-  ngx_str_t args[] = {ngx_string("fastcgi_param"), ngx_str_t(), ngx_str_t()};
-  ngx_array_t args_array;
-  args_array.elts = static_cast<void *>(&args);
-  args_array.nelts = 3;
-
-  cf->args = &args_array;
-  for (int key_index = 0; key_index < num_keys; ++key_index) {
-    args[1] = make_fastcgi_span_context_key(cf->pool, keys[key_index]);
-    args[2] = make_span_context_value_variable(cf->pool, keys[key_index]);
-    auto rcode = opentracing_conf_handler(cf, 0);
-    if (rcode != NGX_OK) {
-      cf->args = old_args;
-      return static_cast<char *>(NGX_CONF_ERROR);
-    }
-  }
-  cf->args = old_args;
-  return static_cast<char *>(NGX_CONF_OK);
-} catch (const std::exception &e) {
-  ngx_log_error(NGX_LOG_ERR, cf->log, 0,
-                "opentracing_fastcgi_propagate_context failed: %s", e.what());
-  return static_cast<char *>(NGX_CONF_ERROR);
+char *propagate_opentracing_context(ngx_conf_t *cf, ngx_command_t *,
+                                    void *) noexcept {
+  return propagate_context(cf, "proxy_set_header",
+                           "opentracing_propagate_context", false);
 }
 
-//------------------------------------------------------------------------------
-// propagate_grpc_opentracing_context
-//------------------------------------------------------------------------------
-char *propagate_grpc_opentracing_context(ngx_conf_t *cf, ngx_command_t *command,
-                                         void *conf) noexcept try {
-  auto main_conf = static_cast<opentracing_main_conf_t *>(
-      ngx_http_conf_get_module_main_conf(cf, ngx_http_opentracing_module));
-  if (!main_conf->tracer_library.data) {
-    ngx_log_error(NGX_LOG_ERR, cf->log, 0,
-                  "opentracing_grpc_propagate_context before tracer loaded");
-    return static_cast<char *>(NGX_CONF_ERROR);
-  }
-  if (main_conf->span_context_keys == nullptr) {
-    return static_cast<char *>(NGX_CONF_OK);
-  }
-  auto keys = static_cast<opentracing::string_view *>(
-      main_conf->span_context_keys->elts);
-  auto num_keys = static_cast<int>(main_conf->span_context_keys->nelts);
+char *propagate_fastcgi_opentracing_context(ngx_conf_t *cf, ngx_command_t *,
+                                            void *) noexcept {
+  return propagate_context(cf, "fastcgi_param",
+                           "opentracing_fastcgi_propagate_context", true);
+}
 
-  auto old_args = cf->args;
-
-  ngx_str_t args[] = {ngx_string("grpc_set_header"), ngx_str_t(), ngx_str_t()};
-  ngx_array_t args_array;
-  args_array.elts = static_cast<void *>(&args);
-  args_array.nelts = 3;
-
-  cf->args = &args_array;
-  for (int key_index = 0; key_index < num_keys; ++key_index) {
-    args[1] = ngx_str_t{keys[key_index].size(),
-                        reinterpret_cast<unsigned char *>(
-                            const_cast<char *>(keys[key_index].data()))};
-    args[2] = make_span_context_value_variable(cf->pool, keys[key_index]);
-    auto rcode = opentracing_conf_handler(cf, 0);
-    if (rcode != NGX_OK) {
-      cf->args = old_args;
-      return static_cast<char *>(NGX_CONF_ERROR);
-    }
-  }
-  cf->args = old_args;
-  return static_cast<char *>(NGX_CONF_OK);
-} catch (const std::exception &e) {
-  ngx_log_error(NGX_LOG_ERR, cf->log, 0,
-                "opentracing_grpc_propagate_context failed: %s", e.what());
-  return static_cast<char *>(NGX_CONF_ERROR);
+char *propagate_grpc_opentracing_context(ngx_conf_t *cf, ngx_command_t *,
+                                         void *) noexcept {
+  return propagate_context(cf, "grpc_set_header",
+                           "opentracing_grpc_propagate_context", false);
 }
 
 //------------------------------------------------------------------------------
