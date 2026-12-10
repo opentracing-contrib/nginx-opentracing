@@ -39,9 +39,11 @@ def mock_span_context_header(trace_id, span_id):
 
 class NginxOpenTracingTest(unittest.TestCase):
     def setUp(self):
-        self.testdir = os.getcwd()
+        # Anchor to this file's directory, not cwd: a failed tearDown in an
+        # earlier test must not cascade into every later setUp.
+        self.testdir = os.path.dirname(os.path.abspath(__file__))
         self.workdir = os.path.join(tempfile.mkdtemp(), "environment")
-        shutil.copytree(os.path.join(os.getcwd(), "environment"), self.workdir)
+        shutil.copytree(os.path.join(self.testdir, "environment"), self.workdir)
         os.chdir(self.workdir)
 
         # Make sure trace output is writable
@@ -50,6 +52,10 @@ class NginxOpenTracingTest(unittest.TestCase):
             stat.S_IRWXU | stat.S_IRWXG | stat.S_IRWXO,
         )
 
+        # Set cleanup state before anything that can fail, so tearDown can
+        # always stop the environment started here.
+        self.grpcConn = None
+        self.running = True
         self.environment_handle = subprocess.Popen(
             ["docker", "compose", "up", "--wait", "--wait-timeout", "60"],
             stdout=subprocess.PIPE,
@@ -64,9 +70,7 @@ class NginxOpenTracingTest(unittest.TestCase):
 
         self.conn = http.client.HTTPConnection("localhost", 8080, timeout=5)
 
-        # Only create the gRPC connection when needed, not during setup
-        self.grpcConn = None
-        self.running = True
+        # The gRPC connection is created lazily by _setup_grpc.
 
     def wait_for_containers(self, expected_containers=None):
         if expected_containers is None:
@@ -102,26 +106,23 @@ class NginxOpenTracingTest(unittest.TestCase):
         test_log = os.path.join(logdir, self._testMethodName)
         if os.path.exists(test_log):
             shutil.rmtree(test_log)
-        os.mkdir(test_log)
+        os.makedirs(test_log)
 
         with open(os.path.join(test_log, "docker_compose_stdout"), "w") as out:
-            out.write(str(self.environment_stdout))
+            out.write(str(getattr(self, "environment_stdout", "")))
         with open(os.path.join(test_log, "docker_compose_stderr"), "w") as out:
-            out.write(str(self.environment_stderr))
+            out.write(str(getattr(self, "environment_stderr", "")))
 
-        shutil.copyfile(
-            os.path.join(self.workdir, "traces", "nginx.json"),
-            os.path.join(test_log, "nginx-trace.json"),
-        )
-
-        shutil.copyfile(
-            os.path.join(self.workdir, "logs", "debug.log"),
-            os.path.join(test_log, "nginx-debug.log"),
-        )
-        shutil.copyfile(
-            os.path.join(self.workdir, "logs", "error.log"),
-            os.path.join(test_log, "nginx-error.log"),
-        )
+        # Logs are diagnostics: a missing file (e.g. nginx never started)
+        # must not mask the real test failure.
+        for src_name, dst_name in (
+            ("traces/nginx.json", "nginx-trace.json"),
+            ("logs/debug.log", "nginx-debug.log"),
+            ("logs/error.log", "nginx-error.log"),
+        ):
+            src = os.path.join(self.workdir, src_name)
+            if os.path.exists(src):
+                shutil.copyfile(src, os.path.join(test_log, dst_name))
 
     def _setup_grpc(self):
         """Set up gRPC connection only when needed"""
@@ -134,22 +135,33 @@ class NginxOpenTracingTest(unittest.TestCase):
         return self.grpcConn
 
     def tearDown(self):
-        self._stopDocker()
+        try:
+            self._stopDocker()
 
-        if "LOG_DIR" in os.environ:
-            self._logEnvironment()
-
-        os.chdir(self.testdir)
-        self.client.close()
-        self.conn.close()
+            if "LOG_DIR" in os.environ:
+                self._logEnvironment()
+        finally:
+            # Always restore cwd and close handles, even when logging or
+            # stopping Docker failed above.
+            os.chdir(
+                getattr(
+                    self,
+                    "testdir",
+                    os.path.dirname(os.path.abspath(__file__)),
+                )
+            )
+            if getattr(self, "client", None) is not None:
+                self.client.close()
+            if getattr(self, "conn", None) is not None:
+                self.conn.close()
 
     def _stopDocker(self):
         # Close any active gRPC connection before Docker operations that might fork
-        if self.grpcConn is not None:
+        if getattr(self, "grpcConn", None) is not None:
             self.grpcConn.close()
             self.grpcConn = None
 
-        if not self.running:
+        if not getattr(self, "running", False):
             return
         self.running = False
         subprocess.check_call(["docker", "compose", "down"])

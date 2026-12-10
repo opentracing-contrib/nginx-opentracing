@@ -3,6 +3,12 @@ services:
   nginx:
     container_name: nginx
     image: nginx-opentracing-test/nginx
+    # NGINX resolves upstream/host names at startup; start the backends
+    # first or it exits with "host not found in upstream".
+    depends_on:
+      - backend
+      - php_fpm
+      - grpc_backend
     networks:
       testnet:
         aliases:
