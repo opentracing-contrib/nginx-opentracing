@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstring>
 #include <string>
 
 extern "C" {
@@ -292,10 +293,21 @@ char *set_tracer(ngx_conf_t *cf, ngx_command_t *command, void *conf) noexcept
     try {
   auto main_conf = static_cast<opentracing_main_conf_t *>(
       ngx_http_conf_get_module_main_conf(cf, ngx_http_opentracing_module));
+  auto values = static_cast<ngx_str_t *>(cf->args->elts);
   if (main_conf->tracer_library.data) {
+    // Identical repeats (e.g. a shared include in http and server blocks)
+    // are harmless: the tracer is a global singleton. Reject only a
+    // conflicting second value.
+    auto identical = [](const ngx_str_t &a, const ngx_str_t &b) {
+      return a.len == b.len &&
+             (a.len == 0 || std::memcmp(a.data, b.data, a.len) == 0);
+    };
+    if (identical(main_conf->tracer_library, values[1]) &&
+        identical(main_conf->tracer_conf_file, values[2])) {
+      return static_cast<char *>(NGX_CONF_OK);
+    }
     return const_cast<char *>("is duplicate");
   }
-  auto values = static_cast<ngx_str_t *>(cf->args->elts);
   main_conf->tracer_library = values[1];
   main_conf->tracer_conf_file = values[2];
 

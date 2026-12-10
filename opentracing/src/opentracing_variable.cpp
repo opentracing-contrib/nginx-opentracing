@@ -41,6 +41,13 @@ static const opentracing::string_view opentracing_binary_context_variable_name{
 // traced subrequests. The main request's parent is null.
 static OpenTracingContext* find_opentracing_context(
     ngx_http_request_t* request) {
+  // An explicit `opentracing off` for this request opts out of tracing,
+  // so do not fall back to an ancestor's trace. Untraced subrequests with
+  // tracing on (e.g. log_subrequest off) have enable set and still fall back.
+  auto* loc_conf = static_cast<opentracing_loc_conf_t*>(
+      ngx_http_get_module_loc_conf(request, ngx_http_opentracing_module));
+  if (loc_conf != nullptr && loc_conf->enable == 0) return nullptr;
+
   for (auto* r = request; r != nullptr; r = r->parent) {
     if (auto* context = get_opentracing_context(r)) return context;
   }
@@ -69,7 +76,8 @@ static ngx_int_t expand_opentracing_context_variable(
   if (context == nullptr) {
     ngx_log_debug2(
         NGX_LOG_DEBUG_EVENT, request->connection->log, 0,
-        "failed to expand %V: no OpenTracingContext attached to request %p",
+        "expanding %V to empty: no OpenTracingContext attached to request "
+        "%p",
         data, request);
     variable_value->len = 0;
     variable_value->valid = 1;
