@@ -10,7 +10,9 @@
 #include <cstdlib>
 #include <exception>
 #include <iterator>
+#include <unordered_set>
 #include <utility>
+#include <vector>
 
 extern "C" {
 #include <nginx.h>
@@ -304,26 +306,41 @@ static char *merge_opentracing_loc_conf(ngx_conf_t *, void *parent,
   if (prev->tags && !conf->tags) {
     conf->tags = prev->tags;
   } else if (prev->tags && conf->tags) {
-    std::unordered_map<std::string, opentracing_tag_t> merged_tags;
-
-    for (ngx_uint_t i = 0; i < prev->tags->nelts; i++) {
-      opentracing_tag_t *tag = &((opentracing_tag_t *)prev->tags->elts)[i];
+    // Merge in order: parent tags first, then child tags. Parent tags
+    // whose key pattern also appears in the child are dropped, so every
+    // child tag stays after all parent tags. Replacing a duplicate in
+    // place would leave the child tag at the parent's position, where a
+    // later parent tag whose pattern evaluates to the same key (e.g. a
+    // variable key) would overwrite it. Iterating an unordered_map here
+    // made the order arbitrary, so build the merged list explicitly.
+    auto key_pattern = [](const opentracing_tag_t &tag) {
       std::string key;
-      key.assign(reinterpret_cast<const char *>(tag->key_script.pattern_.data),
-                 tag->key_script.pattern_.len);
-      merged_tags[key] = *tag;
+      if (tag.key_script.pattern_.data) {
+        key.assign(reinterpret_cast<const char *>(tag.key_script.pattern_.data),
+                   tag.key_script.pattern_.len);
+      }
+      return key;
+    };
+
+    std::unordered_set<std::string> child_keys;
+    for (ngx_uint_t i = 0; i < conf->tags->nelts; i++) {
+      child_keys.insert(
+          key_pattern(((opentracing_tag_t *)conf->tags->elts)[i]));
     }
 
+    std::vector<opentracing_tag_t> merged_tags;
+    for (ngx_uint_t i = 0; i < prev->tags->nelts; i++) {
+      const auto &tag = ((opentracing_tag_t *)prev->tags->elts)[i];
+      if (child_keys.find(key_pattern(tag)) == child_keys.end()) {
+        merged_tags.push_back(tag);
+      }
+    }
     for (ngx_uint_t i = 0; i < conf->tags->nelts; i++) {
-      opentracing_tag_t *tag = &((opentracing_tag_t *)conf->tags->elts)[i];
-      std::string key;
-      key.assign(reinterpret_cast<const char *>(tag->key_script.pattern_.data),
-                 tag->key_script.pattern_.len);
-      merged_tags[key] = *tag;
+      merged_tags.push_back(((opentracing_tag_t *)conf->tags->elts)[i]);
     }
 
     ngx_uint_t index = 0;
-    for (const auto &kv : merged_tags) {
+    for (const auto &merged_tag : merged_tags) {
       if (index == conf->tags->nelts) {
         opentracing_tag_t *tag =
             (opentracing_tag_t *)ngx_array_push(conf->tags);
@@ -332,14 +349,17 @@ static char *merge_opentracing_loc_conf(ngx_conf_t *, void *parent,
           return (char *)NGX_CONF_ERROR;
         }
 
-        *tag = kv.second;
+        *tag = merged_tag;
       } else {
         opentracing_tag_t *tag = (opentracing_tag_t *)conf->tags->elts;
-        tag[index] = kv.second;
+        tag[index] = merged_tag;
       }
 
       index++;
     }
+    // Merged tags may be fewer than `conf->tags` originally held (duplicate
+    // keys); shrink the array so stale entries are not applied again.
+    conf->tags->nelts = index;
   }
 
   return NGX_CONF_OK;
