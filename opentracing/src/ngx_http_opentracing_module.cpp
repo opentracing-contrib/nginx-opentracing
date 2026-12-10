@@ -11,6 +11,7 @@
 #include <exception>
 #include <iterator>
 #include <utility>
+#include <vector>
 
 extern "C" {
 #include <nginx.h>
@@ -304,26 +305,37 @@ static char *merge_opentracing_loc_conf(ngx_conf_t *, void *parent,
   if (prev->tags && !conf->tags) {
     conf->tags = prev->tags;
   } else if (prev->tags && conf->tags) {
-    std::unordered_map<std::string, opentracing_tag_t> merged_tags;
+    // Merge in order: parent tags first, then child tags. A child tag with
+    // the same key pattern as a parent tag replaces the parent's value in
+    // place, so application order stays parent-before-child and the child
+    // value wins for patterns that evaluate to the same key. (Iterating an
+    // unordered_map here made the order arbitrary.)
+    std::vector<opentracing_tag_t> merged_tags;
+    std::unordered_map<std::string, std::size_t> positions;
+    auto add_tag = [&](const opentracing_tag_t &tag) {
+      std::string key;
+      if (tag.key_script.pattern_.data) {
+        key.assign(reinterpret_cast<const char *>(tag.key_script.pattern_.data),
+                   tag.key_script.pattern_.len);
+      }
+      auto it = positions.find(key);
+      if (it != positions.end()) {
+        merged_tags[it->second] = tag;
+      } else {
+        positions.emplace(key, merged_tags.size());
+        merged_tags.push_back(tag);
+      }
+    };
 
     for (ngx_uint_t i = 0; i < prev->tags->nelts; i++) {
-      opentracing_tag_t *tag = &((opentracing_tag_t *)prev->tags->elts)[i];
-      std::string key;
-      key.assign(reinterpret_cast<const char *>(tag->key_script.pattern_.data),
-                 tag->key_script.pattern_.len);
-      merged_tags[key] = *tag;
+      add_tag(((opentracing_tag_t *)prev->tags->elts)[i]);
     }
-
     for (ngx_uint_t i = 0; i < conf->tags->nelts; i++) {
-      opentracing_tag_t *tag = &((opentracing_tag_t *)conf->tags->elts)[i];
-      std::string key;
-      key.assign(reinterpret_cast<const char *>(tag->key_script.pattern_.data),
-                 tag->key_script.pattern_.len);
-      merged_tags[key] = *tag;
+      add_tag(((opentracing_tag_t *)conf->tags->elts)[i]);
     }
 
     ngx_uint_t index = 0;
-    for (const auto &kv : merged_tags) {
+    for (const auto &merged_tag : merged_tags) {
       if (index == conf->tags->nelts) {
         opentracing_tag_t *tag =
             (opentracing_tag_t *)ngx_array_push(conf->tags);
@@ -332,10 +344,10 @@ static char *merge_opentracing_loc_conf(ngx_conf_t *, void *parent,
           return (char *)NGX_CONF_ERROR;
         }
 
-        *tag = kv.second;
+        *tag = merged_tag;
       } else {
         opentracing_tag_t *tag = (opentracing_tag_t *)conf->tags->elts;
-        tag[index] = kv.second;
+        tag[index] = merged_tag;
       }
 
       index++;
