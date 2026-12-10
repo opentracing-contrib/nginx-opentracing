@@ -1,5 +1,5 @@
 # renovate: datasource=docker depName=nginx
-NGINX_VERSION = 1.31.10
+NGINX_VERSION = 1.31.11
 
 .PHONY: docker-image
 docker-image:
