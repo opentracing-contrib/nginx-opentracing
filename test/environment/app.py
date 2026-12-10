@@ -9,6 +9,17 @@ def has_span_context():
     return "Flask Dockerized"
 
 
+@app.route("/has-binary-context")
+def has_binary_context():
+    assert request.headers.get("x-ot-span-context-bin")
+    return "Flask Dockerized"
+
+
+@app.route("/always-ok")
+def always_ok():
+    return "Flask Dockerized"
+
+
 @app.route("/has-span-context-redirect")
 def has_span_context_redirect():
     assert "x-ot-span-context" in request.headers

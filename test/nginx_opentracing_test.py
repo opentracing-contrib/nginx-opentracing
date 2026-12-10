@@ -1,8 +1,10 @@
+import base64
 import http.client
 import json
 import os
 import shutil
 import stat
+import struct
 import subprocess
 import tempfile
 import time
@@ -26,6 +28,13 @@ def get_docker_client():
         )
 
         return docker.from_env()
+
+
+def mock_span_context_header(trace_id, span_id):
+    # MockTracer text-map format: base64 of (trace_id, span_id, baggage
+    # count) as little-endian integers, per opentracing-cpp propagation.cpp.
+    raw = struct.pack("<QQI", trace_id, span_id, 0)
+    return base64.b64encode(raw).decode()
 
 
 class NginxOpenTracingTest(unittest.TestCase):
@@ -224,13 +233,9 @@ class NginxOpenTracingTest(unittest.TestCase):
 
         location_span = self.nginx_traces[0]
         # assert tags that should NOT be in this trace
-        self.assertEqual(list(location_span["tags"].values()).count("custom_tag_1"), 0)
-        self.assertEqual(
-            list(location_span["tags"].values()).count("second_server_tag"), 0
-        )
-        self.assertEqual(
-            list(location_span["tags"].values()).count("second_server_location_tag"), 0
-        )
+        self.assertNotIn("custom_tag_1", location_span["tags"])
+        self.assertNotIn("second_server_tag", location_span["tags"])
+        self.assertNotIn("second_server_location_tag", location_span["tags"])
         # assert tags that should be in this trace
         self.assertEqual(location_span["tags"]["first_server_tag"], "dummy1")
         self.assertEqual(location_span["tags"]["custom_tag_2"], "quoted_string")
@@ -244,6 +249,71 @@ class NginxOpenTracingTest(unittest.TestCase):
         self._stopEnvironment()
 
         self.assertEqual(len(self.nginx_traces), 2)
+
+    def testCustomOperationName(self):
+        self.conn.request("GET", "/custom-operation-name")
+        response = self.conn.getresponse()
+        self.assertEqual(response.status, 200)
+        self._stopEnvironment()
+
+        self.assertEqual(len(self.nginx_traces), 2)
+        location_span = self.nginx_traces[0]
+        request_span = self.nginx_traces[1]
+        self.assertEqual(location_span["operation_name"], "custom_location_op")
+        self.assertEqual(request_span["operation_name"], "custom_request_op")
+
+    def testBinaryContext(self):
+        self.conn.request("GET", "/binary-context")
+        response = self.conn.getresponse()
+        self.assertEqual(response.status, 200)
+        self._stopEnvironment()
+
+        self.assertEqual(len(self.nginx_traces), 2)
+
+    def testNoTracingLocation(self):
+        # Tracing off: the trace variable must expand to empty, not fail
+        # the request, and no spans are created.
+        self.conn.request("GET", "/no-tracing")
+        response = self.conn.getresponse()
+        self.assertEqual(response.status, 200)
+        self._stopEnvironment()
+
+        self.assertEqual(len(self.nginx_traces), 0)
+
+    def testTrustIncomingSpanOn(self):
+        headers = {
+            "x-ot-span-context": mock_span_context_header(0x1234ABCD, 0x5678EF90)
+        }
+        self.conn.request("GET", "/trust-incoming", headers=headers)
+        response = self.conn.getresponse()
+        self.assertEqual(response.status, 200)
+        self._stopEnvironment()
+
+        self.assertEqual(len(self.nginx_traces), 2)
+        request_span = self.nginx_traces[1]
+        self.assertEqual(
+            request_span["references"],
+            [
+                {
+                    "reference_type": "CHILD_OF",
+                    "trace_id": "000000001234abcd",
+                    "span_id": "000000005678ef90",
+                }
+            ],
+        )
+
+    def testTrustIncomingSpanOff(self):
+        headers = {
+            "x-ot-span-context": mock_span_context_header(0x1234ABCD, 0x5678EF90)
+        }
+        self.conn.request("GET", "/no-trust-incoming", headers=headers)
+        response = self.conn.getresponse()
+        self.assertEqual(response.status, 200)
+        self._stopEnvironment()
+
+        self.assertEqual(len(self.nginx_traces), 2)
+        request_span = self.nginx_traces[1]
+        self.assertEqual(request_span["references"], [])
 
     def testGrpcPropagation(self):
         # Set up gRPC just for this test
