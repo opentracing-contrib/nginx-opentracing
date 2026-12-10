@@ -282,12 +282,32 @@ class NginxOpenTracingTest(unittest.TestCase):
 
         self.assertEqual(len(self.nginx_traces), 2)
 
+    def testUntracedSubrequestParentContext(self):
+        # The auth subrequest has log_subrequest off, so it has no trace of
+        # its own. Both trace variable forms expanded in it must fall back
+        # to the parent request's context: the backend asserts both the
+        # propagated header and the binary header are present and
+        # non-empty, and only the main request's two spans are recorded.
+        self.conn.request("GET", "/subrequest-no-trace")
+        response = self.conn.getresponse()
+        self.assertEqual(response.status, 200)
+        self._stopEnvironment()
+
+        self.assertEqual(len(self.nginx_traces), 2)
+
     def testNoTracingLocation(self):
-        # Tracing off: the trace variable must expand to empty, not fail
-        # the request, and no spans are created.
+        # Tracing off: both trace variable forms must expand to empty, not
+        # fail the request, and no spans are created. Status alone does
+        # not catch a regression (proxy tolerates the variable error), so
+        # also assert the old error-level expansion failure is absent from
+        # the NGINX log.
         self.conn.request("GET", "/no-tracing")
         response = self.conn.getresponse()
         self.assertEqual(response.status, 200)
+        with open(os.path.join(self.workdir, "logs", "debug.log")) as f:
+            self.assertNotIn(
+                "failed to expand opentracing_context_ for request", f.read()
+            )
         self._stopEnvironment()
 
         self.assertEqual(len(self.nginx_traces), 0)
