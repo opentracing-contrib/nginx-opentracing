@@ -53,16 +53,16 @@ void OpenTracingContext::on_log_request(ngx_http_request_t *request) {
 //------------------------------------------------------------------------------
 ngx_str_t OpenTracingContext::lookup_span_context_value(
     ngx_http_request_t *request, opentracing::string_view key) {
-  auto trace = find_trace(request);
-  if (trace == nullptr && !traces_.empty()) {
-    // Subrequests without their own trace (e.g. cache background updates
-    // or Lua subrequests with log_subrequest off) propagate the parent
-    // request's context.
-    trace = &traces_[0];
-  }
+  // Exact match first, then the nearest traced ancestor: subrequests
+  // without their own trace (e.g. cache background updates or Lua
+  // subrequests with log_subrequest off) propagate the parent request's
+  // context. traces_[0] is not used blindly: the first trace recorded by
+  // this context need not belong to an ancestor of `request` (it may be
+  // a sibling subrequest's).
+  auto trace = find_ancestor_trace(request);
   if (trace == nullptr) {
-    throw std::runtime_error{
-        "lookup_span_context_value failed: could not find request trace"};
+    // No traced ancestor: expand empty rather than failing the request.
+    return ngx_str_t{};
   }
   return trace->lookup_span_context_value(key);
 }
@@ -72,13 +72,13 @@ ngx_str_t OpenTracingContext::lookup_span_context_value(
 //------------------------------------------------------------------------------
 ngx_str_t OpenTracingContext::get_binary_context(
     ngx_http_request_t *request) const {
-  auto trace = find_trace(request);
-  if (trace != nullptr) return trace->get_binary_context();
-  // Same fallback as lookup_span_context_value: use the parent request's
-  // trace for subrequests that have none of their own.
-  if (!traces_.empty()) return traces_[0].get_binary_context();
-  throw std::runtime_error{
-      "get_binary_context failed: could not find request trace"};
+  // Same ancestor fallback as lookup_span_context_value.
+  auto trace = find_ancestor_trace(request);
+  if (trace == nullptr) {
+    // No traced ancestor: expand empty rather than failing the request.
+    return ngx_str_t{};
+  }
+  return trace->get_binary_context();
 }
 
 //------------------------------------------------------------------------------
@@ -96,6 +96,24 @@ RequestTracing *OpenTracingContext::find_trace(ngx_http_request_t *request) {
 const RequestTracing *OpenTracingContext::find_trace(
     ngx_http_request_t *request) const {
   return const_cast<OpenTracingContext *>(this)->find_trace(request);
+}
+
+//------------------------------------------------------------------------------
+// find_ancestor_trace
+//------------------------------------------------------------------------------
+RequestTracing *OpenTracingContext::find_ancestor_trace(
+    ngx_http_request_t *request) {
+  for (auto *r = request; r != nullptr;) {
+    if (auto *trace = find_trace(r)) return trace;
+    if (r->main == r) break;  // main request: `main` points to itself
+    r = r->main;
+  }
+  return nullptr;
+}
+
+const RequestTracing *OpenTracingContext::find_ancestor_trace(
+    ngx_http_request_t *request) const {
+  return const_cast<OpenTracingContext *>(this)->find_ancestor_trace(request);
 }
 
 //------------------------------------------------------------------------------
