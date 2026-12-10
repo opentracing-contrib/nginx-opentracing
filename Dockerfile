@@ -15,7 +15,6 @@ RUN apt-get update \
     ca-certificates \
     clang \
     git \
-    golang \
     libcurl4 \
     libprotobuf-dev \
     libtool \
@@ -59,33 +58,6 @@ ENV CMAKE_VERSION=3.31.10
 RUN wget -q -O cmake-linux.sh "https://github.com/Kitware/CMake/releases/download/v${CMAKE_VERSION}/cmake-${CMAKE_VERSION}-linux-$(arch).sh" \
     && sh cmake-linux.sh -- --skip-license --prefix=/usr \
     && rm cmake-linux.sh
-
-## Build gRPC
-FROM build-base AS grpc
-ARG GRPC_VERSION=v1.40.x
-ARG TARGETPLATFORM
-
-RUN xx-info env && git clone --depth 1 -b $GRPC_VERSION https://github.com/grpc/grpc \
-    && cd grpc\
-    # Get absl
-    && git submodule update --depth 1 --init -- "third_party/abseil-cpp" \
-    # Get protobuf
-    && git submodule update --depth 1 --init -- "third_party/protobuf" \
-    && mkdir .build && cd .build \
-    && cmake $(xx-clang --print-cmake-defines) \
-    -DCMAKE_BUILD_TYPE=Release \
-    -DBUILD_SHARED_LIBS=ON \
-    -DgRPC_INSTALL=ON \
-    -DgRPC_BUILD_TESTS=OFF \
-    -DgRPC_ABSL_PROVIDER=module     \
-    -DgRPC_CARES_PROVIDER=package    \
-    -DgRPC_PROTOBUF_PROVIDER=module \
-    -DgRPC_RE2_PROVIDER=package      \
-    -DgRPC_SSL_PROVIDER=package      \
-    -DgRPC_ZLIB_PROVIDER=package \
-    .. \
-    && make -j$(nproc) install
-
 
 ### Build opentracing-cpp
 FROM build-base AS opentracing-cpp
@@ -235,7 +207,7 @@ RUN apk add --no-cache \
 FROM build-nginx-${BUILD_OS} AS build-nginx
 
 COPY --from=jaeger-cpp-client /hunter /hunter
-COPY . /src
+COPY opentracing /src/opentracing
 
 RUN curl -fsSL -O https://github.com/nginx/nginx/archive/release-${NGINX_VERSION}.tar.gz \
     && tar zxf release-${NGINX_VERSION}.tar.gz \
@@ -267,8 +239,6 @@ COPY --from=dd-opentracing-cpp /usr/local/lib/ /usr/local/lib/
 COPY --from=jaeger-cpp-client /usr/local/lib/ /usr/local/lib/
 COPY --from=zipkin-cpp-opentracing /usr/local/lib/ /usr/local/lib/
 COPY --from=opentracing-cpp /usr/local/lib/ /usr/local/lib/
-# gRPC doesn't seem to be used
-# COPY --from=grpc /usr/local/lib/ /usr/local/lib/
 
 RUN ldconfig /usr/local/lib/
 
