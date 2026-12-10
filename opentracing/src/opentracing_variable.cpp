@@ -32,18 +32,17 @@ static const opentracing::string_view opentracing_binary_context_variable_name{
 //------------------------------------------------------------------------------
 // find_opentracing_context
 //------------------------------------------------------------------------------
-// Finds the context for a request, walking up the main-request chain for
-// subrequests. Genuine subrequests (auth_request, cache background updates,
-// Lua captures) have their own request struct and pool, so the parent
-// request's context is not reachable via get_opentracing_context alone;
-// variable expansion should still see the parent trace. Note: a main
-// request's `main` points to itself, so stop there.
+// Finds the context for a request, walking up the immediate-parent chain
+// for subrequests. Genuine subrequests (auth_request, cache background
+// updates, Lua captures) have their own request struct and pool, so an
+// ancestor's context is not reachable via get_opentracing_context alone;
+// variable expansion should still see the nearest traced ancestor's
+// context. Following `parent` (not `main`) also visits intermediate
+// traced subrequests. The main request's parent is null.
 static OpenTracingContext* find_opentracing_context(
     ngx_http_request_t* request) {
-  for (auto* r = request; r != nullptr;) {
+  for (auto* r = request; r != nullptr; r = r->parent) {
     if (auto* context = get_opentracing_context(r)) return context;
-    if (r->main == r) break;
-    r = r->main;
   }
   return nullptr;
 }

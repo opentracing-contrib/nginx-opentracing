@@ -103,10 +103,12 @@ const RequestTracing *OpenTracingContext::find_trace(
 //------------------------------------------------------------------------------
 RequestTracing *OpenTracingContext::find_ancestor_trace(
     ngx_http_request_t *request) {
-  for (auto *r = request; r != nullptr;) {
+  // Follow each request's immediate parent, not `main`: a traced
+  // intermediate subrequest is an ancestor too, and `main` would jump
+  // straight past it to the root request. Exact match wins first;
+  // siblings are never visited. The main request's parent is null.
+  for (auto *r = request; r != nullptr; r = r->parent) {
     if (auto *trace = find_trace(r)) return trace;
-    if (r->main == r) break;  // main request: `main` points to itself
-    r = r->main;
   }
   return nullptr;
 }

@@ -45,7 +45,7 @@ class OpenTracingContext {
   const RequestTracing* find_trace(ngx_http_request_t* request) const;
 
   // Exact trace for `request`, or for its nearest traced ancestor request
-  // (walking the `main` chain). Never a sibling subrequest's trace.
+  // (walking the immediate-parent chain). Never a sibling subrequest's trace.
   RequestTracing* find_ancestor_trace(ngx_http_request_t* request);
 
   const RequestTracing* find_ancestor_trace(ngx_http_request_t* request) const;
