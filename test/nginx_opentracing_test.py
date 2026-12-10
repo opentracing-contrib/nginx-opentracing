@@ -43,6 +43,14 @@ class NginxOpenTracingTest(unittest.TestCase):
         # earlier test must not cascade into every later setUp.
         self.testdir = os.path.dirname(os.path.abspath(__file__))
         self.workdir = os.path.join(tempfile.mkdtemp(), "environment")
+        # Register cleanup before anything that can fail: unittest skips
+        # tearDown when setUp raises, but addCleanup callbacks still run.
+        # _cleanup is safe for a partially completed setUp and idempotent
+        # (tearDown calls it again on the success path).
+        self._cleaned = False
+        self.grpcConn = None
+        self.running = False
+        self.addCleanup(self._cleanup)
         shutil.copytree(os.path.join(self.testdir, "environment"), self.workdir)
         os.chdir(self.workdir)
 
@@ -52,15 +60,12 @@ class NginxOpenTracingTest(unittest.TestCase):
             stat.S_IRWXU | stat.S_IRWXG | stat.S_IRWXO,
         )
 
-        # Set cleanup state before anything that can fail, so tearDown can
-        # always stop the environment started here.
-        self.grpcConn = None
-        self.running = True
         self.environment_handle = subprocess.Popen(
             ["docker", "compose", "up", "--wait", "--wait-timeout", "60"],
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
         )
+        self.running = True
         self.client = get_docker_client()
         self.wait_for_containers()
 
@@ -134,11 +139,14 @@ class NginxOpenTracingTest(unittest.TestCase):
                 raise RuntimeError("Error connecting to gRPC server") from err
         return self.grpcConn
 
-    def tearDown(self):
+    def _cleanup(self):
+        if getattr(self, "_cleaned", False):
+            return
+        self._cleaned = True
         try:
             self._stopDocker()
 
-            if "LOG_DIR" in os.environ:
+            if "LOG_DIR" in os.environ and hasattr(self, "workdir"):
                 self._logEnvironment()
         finally:
             # Always restore cwd and close handles, even when logging or
@@ -154,6 +162,9 @@ class NginxOpenTracingTest(unittest.TestCase):
                 self.client.close()
             if getattr(self, "conn", None) is not None:
                 self.conn.close()
+
+    def tearDown(self):
+        self._cleanup()
 
     def _stopDocker(self):
         # Close any active gRPC connection before Docker operations that might fork
@@ -303,11 +314,21 @@ class NginxOpenTracingTest(unittest.TestCase):
         # the NGINX log.
         self.conn.request("GET", "/no-tracing")
         response = self.conn.getresponse()
+        # 200 here also proves both variables expanded empty: the backend
+        # asserts both forwarded headers are absent (NGINX omits headers
+        # whose configured value is empty).
         self.assertEqual(response.status, 200)
         with open(os.path.join(self.workdir, "logs", "debug.log")) as f:
-            self.assertNotIn(
-                "failed to expand opentracing_context_ for request", f.read()
-            )
+            log = f.read()
+        # Neither variable form may log its error-level expansion failure.
+        # The third pattern is the pre-fix binary handler's message, which
+        # used the wrong (context) variable name.
+        for message in (
+            "failed to expand opentracing_context_x_ot_span_context for request",
+            "failed to expand opentracing_binary_context for request",
+            "failed to expand opentracing_context_ for request",
+        ):
+            self.assertNotIn(message, log)
         self._stopEnvironment()
 
         self.assertEqual(len(self.nginx_traces), 0)
