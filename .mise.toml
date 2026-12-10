@@ -14,7 +14,7 @@ jactionlint = "2.7.1"
 markdownlint-cli2 = "0.24.2"
 pkl = "0.33.1"
 typos = "1.53.0"
-uv = "0.13.13"
+uv = "0.13.14"
 yamllint = "1.38.0"
 
 [tasks.lint]
