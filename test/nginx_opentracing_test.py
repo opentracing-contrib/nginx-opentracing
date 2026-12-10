@@ -347,6 +347,17 @@ class NginxOpenTracingTest(unittest.TestCase):
         request_span = self.nginx_traces[1]
         self.assertEqual(request_span["references"], [])
 
+    def testInternalRedirectToTracingOff(self):
+        # Internal redirect lands in an opentracing-off location: variable
+        # expansion there must still see the request's existing trace, so
+        # the propagated header reaches the backend (asserted there).
+        self.conn.request("GET", "/redirect-to-off")
+        response = self.conn.getresponse()
+        self.assertEqual(response.status, 200)
+        self._stopEnvironment()
+
+        self.assertEqual(len(self.nginx_traces), 2)
+
     def testGrpcPropagation(self):
         # Set up gRPC just for this test
         grpc_conn = self._setup_grpc()
