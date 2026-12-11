@@ -18,19 +18,23 @@ permissions:
   contents: read
 
 jobs:
-  build-docker:
-    name: Build Docker Image
-    runs-on: ubuntu-26.04
+  build:
+    name: Build (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
-    services:
-      registry:
-        image: registry:3
-        ports:
-          - 5000:5000
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            platform: linux/amd64
+            runner: ubuntu-26.04
+          - arch: arm64
+            platform: linux/arm64
+            runner: ubuntu-26.04-arm
     permissions:
       contents: read
       packages: write
-      security-events: write
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v7.0.1
@@ -39,8 +43,77 @@ jobs:
 
       - name: Docker Buildx
         uses: docker/setup-buildx-action@v4.4.1
+
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@v4.8.0
         with:
-          driver-opts: network=host
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+        if: github.event_name != 'pull_request'
+
+      - name: Docker meta
+        id: meta
+        uses: docker/metadata-action@v6.2.0
+        with:
+          images: |
+            name=ghcr.io/opentracing-contrib/openresty
+          tags: |
+            type=edge
+            type=ref,event=pr
+            type=semver,pattern={{version}}
+        env:
+          DOCKER_METADATA_ANNOTATIONS_LEVELS: manifest,index
+
+      - name: Build and push by digest
+        id: build
+        uses: docker/build-push-action@v7.4.0
+        with:
+          file: Dockerfile-openresty
+          platforms: ${{ matrix.platform }}
+          pull: true
+          outputs: ${{ github.event_name != 'pull_request' && 'type=image,name=ghcr.io/opentracing-contrib/openresty,push-by-digest=true' || 'type=docker' }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=openresty-${{ matrix.arch }}
+          cache-to: type=gha,scope=openresty-${{ matrix.arch }},mode=max
+          sbom: true
+          provenance: mode=max
+
+      - name: Export digest
+        run: |
+          mkdir -p /tmp/digests
+          echo "${{ steps.build.outputs.digest }}" > /tmp/digests/${{ matrix.arch }}
+        if: github.event_name != 'pull_request'
+
+      - name: Upload digest
+        uses: actions/upload-artifact@v7.0.2
+        if: github.event_name != 'pull_request'
+        with:
+          name: digests-${{ matrix.arch }}
+          path: /tmp/digests/${{ matrix.arch }}
+          if-no-files-found: error
+          retention-days: 1
+
+  merge:
+    name: Merge manifest
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    needs: build
+    permissions:
+      contents: read
+      packages: write
+      security-events: write
+    steps:
+      - name: Download digests
+        uses: actions/download-artifact@v8.0.2
+        with:
+          pattern: digests-*
+          path: /tmp/digests
+          merge-multiple: true
+
+      - name: Docker Buildx
+        uses: docker/setup-buildx-action@v4.4.1
 
       - name: DockerHub Login
         uses: docker/login-action@v4.8.0
@@ -53,9 +126,8 @@ jobs:
         uses: docker/login-action@v4.8.0
         with:
           registry: ghcr.io
-          username: ${{ github.repository_owner }}
+          username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-        if: github.event_name != 'pull_request'
 
       - name: Docker meta
         id: meta
@@ -63,8 +135,7 @@ jobs:
         with:
           images: |
             name=opentracing/openresty,enable=${{ github.event_name != 'pull_request' }}
-            name=ghcr.io/opentracing-contrib/openresty,enable=${{ github.event_name != 'pull_request' }}
-            name=localhost:5000/opentracing/openresty
+            name=ghcr.io/opentracing-contrib/openresty
           tags: |
             type=edge
             type=ref,event=pr
@@ -72,25 +143,21 @@ jobs:
         env:
           DOCKER_METADATA_ANNOTATIONS_LEVELS: manifest,index
 
-      - name: Build and push
-        uses: docker/build-push-action@v7.4.0
-        with:
-          file: Dockerfile-openresty
-          pull: true
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          annotations: ${{ steps.meta.outputs.annotations }}
-          cache-from: type=gha,scope=openresty
-          cache-to: type=gha,scope=openresty,mode=max
-          sbom: true
-          provenance: mode=max
+      - name: Create manifest list and push
+        run: |
+          read -ra TAG_ARGS <<< "$(jq -cr '.tags | map("-t " + .) | join(" ")' <<< '${{ steps.meta.outputs.json }}')"
+          read -ra ANNOTATION_ARGS <<< "$(jq -r '. | to_entries | map("--annotation " + .key + "=" + .value) | join(" ")' <<< '${{ steps.meta.outputs.annotations }}')"
+          AMD64_DIGEST=$(cat /tmp/digests/amd64)
+          ARM64_DIGEST=$(cat /tmp/digests/arm64)
+          docker buildx imagetools create "${TAG_ARGS[@]}" "${ANNOTATION_ARGS[@]}" \
+            "ghcr.io/opentracing-contrib/openresty@${AMD64_DIGEST}" \
+            "ghcr.io/opentracing-contrib/openresty@${ARM64_DIGEST}"
 
       - name: Inspect SBOM and output manifest
         run: |
-          docker buildx imagetools inspect localhost:5000/opentracing/openresty:${{ steps.meta.outputs.version }} --format '{{ json .SBOM.SPDX }}' > sbom-openresty.json
-          docker buildx imagetools inspect localhost:5000/opentracing/openresty:${{ steps.meta.outputs.version }} --format '{{ json .Provenance.SLSA }}' > provenance-openresty.json
-          docker buildx imagetools inspect localhost:5000/opentracing/openresty:${{ steps.meta.outputs.version }} --raw
+          docker buildx imagetools inspect ghcr.io/opentracing-contrib/openresty:${{ steps.meta.outputs.version }} --format '{{ json (index .SBOM "linux/amd64").SPDX }}' > sbom-openresty.json
+          docker buildx imagetools inspect ghcr.io/opentracing-contrib/openresty:${{ steps.meta.outputs.version }} --format '{{ json (index .Provenance "linux/amd64").SLSA }}' > provenance-openresty.json
+          docker buildx imagetools inspect ghcr.io/opentracing-contrib/openresty:${{ steps.meta.outputs.version }} --raw
 
       - name: Scan SBOM
         id: scan
@@ -101,16 +168,14 @@ jobs:
           add-cpes-if-none: true
           fail-build: false
 
-      - name: Upload scan result to GitHub Security tab
+      - name: Upload Scan Results
         uses: github/codeql-action/upload-sarif@v4.39.6
-        continue-on-error: true
         with:
           sarif_file: ${{ steps.scan.outputs.sarif }}
         if: always()
 
       - name: Upload Scan Results
         uses: actions/upload-artifact@v7.0.2
-        continue-on-error: true
         with:
           name: scan-results-openresty
           path: |
