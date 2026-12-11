@@ -56,8 +56,9 @@ const std::pair<ngx_str_t, ngx_str_t> default_opentracing_tags[] = {
     {ngx_string("peer.address"), ngx_string("$remote_addr:$remote_port")},
     {ngx_string("upstream.address"), ngx_string("$upstream_addr")},
     {ngx_string("http.method"), ngx_string("$request_method")},
-    // Use $uri (no query string) so secrets in query parameters are not
-    // stored in traces. See issue #268.
+    // Use $uri (normalized current URI, no query string) so secrets in
+    // query parameters are not stored in traces. See issue #268. Note
+    // $uri reflects rewrites/internal redirects, unlike $request_uri.
     {ngx_string("http.url"), ngx_string("$scheme://$http_host$uri")},
     {ngx_string("http.host"), ngx_string("$http_host")}};
 

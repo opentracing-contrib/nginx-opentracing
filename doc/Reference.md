@@ -88,6 +88,13 @@ at the edge, incoming trace headers are client-controlled.
 Sets a [tag](https://github.com/opentracing/specification/blob/master/specification.md#set-a-span-tag)
 with the given `key` and `value` for an NGINX span.
 
+Spans also carry default tags, including `http.url`. Its value uses the
+normalized current URI (`$uri`): percent-decoded, `.`/`..` resolved, and
+reflecting rewrites and internal redirects — not the original request URI.
+The query string is excluded, so secrets in query parameters are not stored
+in traces. Override it with `opentracing_tag http.url ...` if you need a
+different value; note that `$request_uri` includes the query string.
+
 ## Variables
 
 ### `opentracing_context_`_name_

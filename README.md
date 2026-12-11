@@ -81,6 +81,10 @@ http {
   # Enable tracing for all requests.
   opentracing on;
 
+  # Incoming trace headers are ignored by default. Only trust them when a
+  # traced service you control calls NGINX (never directly from clients):
+  # opentracing_trust_incoming_span on;
+
   # Optionally, set additional tags.
   opentracing_tag http_user_agent $http_user_agent;
 
