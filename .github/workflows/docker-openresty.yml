@@ -145,10 +145,11 @@ jobs:
 
       - name: Create manifest list and push
         run: |
-          read -ra TAG_ARGS <<< "$(jq -cr '.tags | map("-t " + .) | join(" ")' <<< '${{ steps.meta.outputs.tags }}')"
+          read -ra TAG_ARGS <<< "$(jq -cr '.tags | map("-t " + .) | join(" ")' <<< '${{ steps.meta.outputs.json }}')"
+          read -ra ANNOTATION_ARGS <<< "$(jq -r '. | to_entries | map("--annotation " + .key + "=" + .value) | join(" ")' <<< '${{ steps.meta.outputs.annotations }}')"
           AMD64_DIGEST=$(cat /tmp/digests/amd64)
           ARM64_DIGEST=$(cat /tmp/digests/arm64)
-          docker buildx imagetools create "${TAG_ARGS[@]}" \
+          docker buildx imagetools create "${TAG_ARGS[@]}" "${ANNOTATION_ARGS[@]}" \
             "ghcr.io/opentracing-contrib/openresty@${AMD64_DIGEST}" \
             "ghcr.io/opentracing-contrib/openresty@${ARM64_DIGEST}"
 
@@ -170,7 +171,7 @@ jobs:
       - name: Upload Scan Results
         uses: github/codeql-action/upload-sarif@v4.39.6
         with:
-          sarif_file: ${{ steps.scan.outputs.sarif_file }}
+          sarif_file: ${{ steps.scan.outputs.sarif }}
         if: always()
 
       - name: Upload Scan Results
