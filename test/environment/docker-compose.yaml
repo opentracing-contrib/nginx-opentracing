@@ -1,8 +1,13 @@
 services:
 
   nginx:
-    container_name: nginx
     image: nginx-opentracing-test/nginx
+    # NGINX resolves upstream/host names at startup; start the backends
+    # first or it exits with "host not found in upstream".
+    depends_on:
+      - backend
+      - php_fpm
+      - grpc_backend
     networks:
       testnet:
         aliases:
@@ -22,16 +27,18 @@ services:
     expose:
       - "8080"
       - "8081"
+    # Docker assigns ephemeral host ports, so parallel test runs (multiple
+    # worktrees/sessions) cannot collide on fixed ports. The test runner
+    # reads the assigned ports from this container after startup.
     ports:
-      - 8080:8080
-      - 8081:8081
+      - 127.0.0.1::8080
+      - 127.0.0.1::8081
     command:
       - /usr/local/nginx/sbin/nginx
       - -g
       - daemon off;
 
   backend:
-    container_name: backend
     image: nginx-opentracing-test/backend
     networks:
       testnet:
@@ -41,11 +48,8 @@ services:
       - ./app.py:/app/app.py
     expose:
       - "5001"
-    ports:
-      - 5001:5001
 
   php_fpm:
-    container_name: php_fpm
     image: php:8-fpm
     networks:
       testnet:
@@ -55,11 +59,8 @@ services:
       - ./app.php:/var/www/app.php
     expose:
       - "9000"
-    ports:
-      - 9000:9000
 
   grpc_backend:
-    container_name: grpc_backend
     image: nginx-opentracing-test/grpc-backend
     networks:
       testnet:
@@ -67,8 +68,6 @@ services:
           - grpc-backend
     expose:
       - "50051"
-    ports:
-      - 50051:50051
 
 networks:
   testnet: {}
