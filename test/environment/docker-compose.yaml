@@ -27,12 +27,12 @@ services:
     expose:
       - "8080"
       - "8081"
-    # Host ports are parameterized so parallel test runs (multiple
-    # worktrees/sessions) can pick free ports instead of colliding on
-    # 8080/8081. The test runner sets these; defaults keep manual runs as-is.
+    # Docker assigns ephemeral host ports, so parallel test runs (multiple
+    # worktrees/sessions) cannot collide on fixed ports. The test runner
+    # reads the assigned ports from this container after startup.
     ports:
-      - ${NGINX_HTTP_PORT:-8080}:8080
-      - ${NGINX_GRPC_PORT:-8081}:8081
+      - 127.0.0.1::8080
+      - 127.0.0.1::8081
     command:
       - /usr/local/nginx/sbin/nginx
       - -g

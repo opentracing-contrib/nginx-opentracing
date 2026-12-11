@@ -3,7 +3,6 @@ import http.client
 import json
 import os
 import shutil
-import socket
 import stat
 import struct
 import subprocess
@@ -62,17 +61,12 @@ class NginxOpenTracingTest(unittest.TestCase):
             stat.S_IRWXU | stat.S_IRWXG | stat.S_IRWXO,
         )
 
-        # Unique compose project and free host ports per run, so suites in
-        # parallel worktrees/sessions don't collide on container names,
-        # the default project name, or fixed ports 8080/8081.
+        # Unique compose project per run, so suites in parallel
+        # worktrees/sessions don't collide on container names or the
+        # default project name. Host ports are assigned by Docker
+        # (ephemeral) and read back after startup; picking a free port
+        # ourselves would race other processes for it.
         self.project = f"environment-{os.getpid()}-{uuid.uuid4().hex[:8]}"
-        self.http_port = self._free_port()
-        self.grpc_port = self._free_port()
-        compose_env = {
-            **os.environ,
-            "NGINX_HTTP_PORT": str(self.http_port),
-            "NGINX_GRPC_PORT": str(self.grpc_port),
-        }
         self.environment_handle = subprocess.Popen(
             [
                 "docker",
@@ -86,11 +80,12 @@ class NginxOpenTracingTest(unittest.TestCase):
             ],
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-            env=compose_env,
         )
         self.running = True
         self.client = get_docker_client()
         self.wait_for_containers()
+        self.http_port = self._mapped_port(8080)
+        self.grpc_port = self._mapped_port(8081)
 
         # Wait so that backend can come up.
         # TODO: replace with something better
@@ -100,11 +95,18 @@ class NginxOpenTracingTest(unittest.TestCase):
 
         # The gRPC connection is created lazily by _setup_grpc.
 
-    @staticmethod
-    def _free_port():
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-            sock.bind(("127.0.0.1", 0))
-            return sock.getsockname()[1]
+    def _mapped_port(self, container_port):
+        """Host port Docker assigned to a published container port."""
+        for container in self.client.containers.list(
+            filters={"label": f"com.docker.compose.project={self.project}"}
+        ):
+            if container.labels.get("com.docker.compose.service") != "nginx":
+                continue
+            bindings = container.attrs["NetworkSettings"]["Ports"][
+                f"{container_port}/tcp"
+            ]
+            return int(bindings[0]["HostPort"])
+        raise RuntimeError(f"nginx container not found for project {self.project}")
 
     def wait_for_containers(self, expected_containers=None):
         if expected_containers is None:
