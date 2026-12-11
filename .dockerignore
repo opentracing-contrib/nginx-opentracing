@@ -1,0 +1,11 @@
+.git
+.github
+.ryl_cache
+.ruff_cache
+.rumdl_cache
+.lychee_cache
+lib
+out
+test/test-log
+__pycache__
+*.pyc

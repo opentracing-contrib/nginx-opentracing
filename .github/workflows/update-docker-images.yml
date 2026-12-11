@@ -54,7 +54,7 @@ jobs:
       - name: Set other variables
         id: vars
         run: |
-          echo "docker_platforms=$(grep "PLATFORMS:" .github/workflows/docker.yml | awk -F" " '{print $2}')" >> "$GITHUB_OUTPUT"
+          echo "docker_platforms=$(grep -m1 "platforms:" .github/workflows/docker.yml | awk '{print $2}')" >> "$GITHUB_OUTPUT"
 
   check:
     name: Check if updates are needed
