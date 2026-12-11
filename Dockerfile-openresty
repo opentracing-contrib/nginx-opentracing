@@ -164,9 +164,6 @@ RUN DEBIAN_FRONTEND=noninteractive apt-get update \
     && rm -rf jaeger-client-cpp ~/.hunter \
     && ldconfig
 
-# The OpenSSL patch download below intentionally matches upstream
-# docker-openresty verbatim (`curl -s ... | patch -p1`): a 404 body still
-# aborts via patch (nonzero exit), though an empty download would slip through.
 RUN cd /tmp \
     && curl -fSL "${RESTY_OPENSSL_URL_BASE}/openssl-${RESTY_OPENSSL_VERSION}.tar.gz" -o openssl-${RESTY_OPENSSL_VERSION}.tar.gz \
     && tar xzf openssl-${RESTY_OPENSSL_VERSION}.tar.gz \
