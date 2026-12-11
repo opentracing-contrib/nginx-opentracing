@@ -31,7 +31,11 @@ ARG RESTY_PCRE_BUILD_OPTIONS="--enable-jit --enable-pcre2grep-jit --disable-bsr-
 ARG RESTY_J="1"
 
 # https://github.com/openresty/openresty-packaging/blob/master/deb/openresty/debian/rules
+# --with-file-aio diverges from upstream docker-openresty, which removed it
+# in #264 for parity with their packages; kept here so configs using
+# `aio on;` (supported by our previous image) keep working.
 ARG RESTY_CONFIG_OPTIONS="\
+    --with-file-aio \
     --with-compat \
     --without-http_rds_json_module \
     --without-http_rds_csv_module \
@@ -160,6 +164,9 @@ RUN DEBIAN_FRONTEND=noninteractive apt-get update \
     && rm -rf jaeger-client-cpp ~/.hunter \
     && ldconfig
 
+# The OpenSSL patch download below intentionally matches upstream
+# docker-openresty verbatim (`curl -s ... | patch -p1`): a 404 body still
+# aborts via patch (nonzero exit), though an empty download would slip through.
 RUN cd /tmp \
     && curl -fSL "${RESTY_OPENSSL_URL_BASE}/openssl-${RESTY_OPENSSL_VERSION}.tar.gz" -o openssl-${RESTY_OPENSSL_VERSION}.tar.gz \
     && tar xzf openssl-${RESTY_OPENSSL_VERSION}.tar.gz \
