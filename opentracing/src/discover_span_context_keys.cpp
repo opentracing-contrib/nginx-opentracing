@@ -63,6 +63,11 @@ ngx_array_t* discover_span_context_keys(ngx_pool_t* pool, ngx_log_t* log,
   std::vector<opentracing::string_view> keys;
   HeaderKeyWriter carrier_writer{pool, keys};
   auto was_successful = tracer->Inject(span->context(), carrier_writer);
+  if (was_successful && keys.empty()) {
+    ngx_log_error(NGX_LOG_WARN, log, 0,
+                  "tracer produced no span context keys; "
+                  "opentracing_*_propagate_context will not set headers");
+  }
   if (!was_successful) {
     ngx_log_error(NGX_LOG_ERR, log, 0,
                   "failed to discover span context tags: %s",

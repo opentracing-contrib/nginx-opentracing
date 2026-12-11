@@ -13,27 +13,13 @@ std::unique_ptr<opentracing::SpanContext> extract_span_context(
     const opentracing::Tracer &tracer, const ngx_http_request_t *request);
 
 //------------------------------------------------------------------------------
-// get_loc_operation_name
+// get_operation_name
 //------------------------------------------------------------------------------
-static std::string get_loc_operation_name(
+static std::string get_operation_name(
     ngx_http_request_t *request, const ngx_http_core_loc_conf_t *core_loc_conf,
-    const opentracing_loc_conf_t *loc_conf) {
-  if (loc_conf->loc_operation_name_script.is_valid())
-    return to_string(loc_conf->loc_operation_name_script.run(request));
-  else
-    return to_string(core_loc_conf->name);
-}
-
-//------------------------------------------------------------------------------
-// get_request_operation_name
-//------------------------------------------------------------------------------
-static std::string get_request_operation_name(
-    ngx_http_request_t *request, const ngx_http_core_loc_conf_t *core_loc_conf,
-    const opentracing_loc_conf_t *loc_conf) {
-  if (loc_conf->operation_name_script.is_valid())
-    return to_string(loc_conf->operation_name_script.run(request));
-  else
-    return to_string(core_loc_conf->name);
+    const NgxScript &script) {
+  if (script.is_valid()) return to_string(script.run(request));
+  return to_string(core_loc_conf->name);
 }
 
 //------------------------------------------------------------------------------
@@ -104,11 +90,12 @@ RequestTracing::RequestTracing(
 
   ngx_log_debug1(NGX_LOG_DEBUG_HTTP, request_->connection->log, 0,
                  "starting opentracing request span for %p", request_);
-  request_span_ = tracer->StartSpan(
-      get_request_operation_name(request_, core_loc_conf_, loc_conf_),
-      {opentracing::ChildOf(parent_span_context),
-       opentracing::StartTimestamp{
-           to_system_timestamp(request->start_sec, request->start_msec)}});
+  request_span_ =
+      tracer->StartSpan(get_operation_name(request_, core_loc_conf_,
+                                           loc_conf_->operation_name_script),
+                        {opentracing::ChildOf(parent_span_context),
+                         opentracing::StartTimestamp{to_system_timestamp(
+                             request->start_sec, request->start_msec)}});
   if (!request_span_) throw std::runtime_error{"tracer->StartSpan failed"};
 
   if (loc_conf_->enable_locations) {
@@ -117,7 +104,8 @@ RequestTracing::RequestTracing(
         "starting opentracing location span for \"%V\"(%p) in request %p",
         &core_loc_conf->name, loc_conf_, request_);
     span_ = tracer->StartSpan(
-        get_loc_operation_name(request_, core_loc_conf_, loc_conf_),
+        get_operation_name(request_, core_loc_conf_,
+                           loc_conf_->loc_operation_name_script),
         {opentracing::ChildOf(&request_span_->context())});
     if (!span_) throw std::runtime_error{"tracer->StartSpan failed"};
   }
@@ -138,7 +126,8 @@ void RequestTracing::on_change_block(ngx_http_core_loc_conf_t *core_loc_conf,
         "starting opentracing location span for \"%V\"(%p) in request %p",
         &core_loc_conf->name, loc_conf_, request_);
     span_ = request_span_->tracer().StartSpan(
-        get_loc_operation_name(request_, core_loc_conf, loc_conf),
+        get_operation_name(request_, core_loc_conf,
+                           loc_conf->loc_operation_name_script),
         {opentracing::ChildOf(&request_span_->context())});
     if (!span_) throw std::runtime_error{"tracer->StartSpan failed"};
   }
@@ -177,8 +166,8 @@ void RequestTracing::on_exit_block(
     // name again.
     //
     // See on_log_request below
-    span_->SetOperationName(
-        get_loc_operation_name(request_, core_loc_conf_, loc_conf_));
+    span_->SetOperationName(get_operation_name(
+        request_, core_loc_conf_, loc_conf_->loc_operation_name_script));
 
     span_->Finish({opentracing::FinishTimestamp{finish_timestamp}});
   } else {
@@ -206,8 +195,8 @@ void RequestTracing::on_log_request() {
   // value of the variable pointed to opentracing_operation_name directive
   auto core_loc_conf = static_cast<ngx_http_core_loc_conf_t *>(
       ngx_http_get_module_loc_conf(request_, ngx_http_core_module));
-  request_span_->SetOperationName(
-      get_request_operation_name(request_, core_loc_conf, loc_conf_));
+  request_span_->SetOperationName(get_operation_name(
+      request_, core_loc_conf, loc_conf_->operation_name_script));
 
   request_span_->Finish({opentracing::FinishTimestamp{finish_timestamp}});
 }
