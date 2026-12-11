@@ -56,7 +56,10 @@ const std::pair<ngx_str_t, ngx_str_t> default_opentracing_tags[] = {
     {ngx_string("peer.address"), ngx_string("$remote_addr:$remote_port")},
     {ngx_string("upstream.address"), ngx_string("$upstream_addr")},
     {ngx_string("http.method"), ngx_string("$request_method")},
-    {ngx_string("http.url"), ngx_string("$scheme://$http_host$request_uri")},
+    // Use $uri (normalized current URI, no query string) so secrets in
+    // query parameters are not stored in traces. See issue #268. Note
+    // $uri reflects rewrites/internal redirects, unlike $request_uri.
+    {ngx_string("http.url"), ngx_string("$scheme://$http_host$uri")},
     {ngx_string("http.host"), ngx_string("$http_host")}};
 
 // clang-format off
@@ -296,7 +299,9 @@ static char *merge_opentracing_loc_conf(ngx_conf_t *, void *parent,
       !conf->loc_operation_name_script.is_valid())
     conf->loc_operation_name_script = prev->loc_operation_name_script;
 
-  ngx_conf_merge_value(conf->trust_incoming_span, prev->trust_incoming_span, 1);
+  // Default off: incoming trace headers are client-controlled at the edge.
+  // Operators behind a trusted traced service can enable explicitly.
+  ngx_conf_merge_value(conf->trust_incoming_span, prev->trust_incoming_span, 0);
 
   // Create a new array that joins `prev->tags` and `conf->tags`. Since tags
   // are set consecutively and setting a tag with the same key as a previous

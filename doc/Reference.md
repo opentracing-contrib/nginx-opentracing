@@ -73,11 +73,12 @@ of the span for an NGINX location block.
 ### `opentracing_trust_incoming_span`
 
 - **syntax** `opentracing_trust_incoming_span on|off`
-- **default**: `on`
+- **default**: `off`
 - **context**: `http`, `server`, `location`
 
 Enables or disables using OpenTracing spans from incoming requests as parent for created ones.
-Might be disabled for security reasons.
+Enable only when the caller is trusted (for example a traced service in front of NGINX);
+at the edge, incoming trace headers are client-controlled.
 
 ### `opentracing_tag`
 
@@ -86,6 +87,17 @@ Might be disabled for security reasons.
 
 Sets a [tag](https://github.com/opentracing/specification/blob/master/specification.md#set-a-span-tag)
 with the given `key` and `value` for an NGINX span.
+
+Spans also carry default tags, including `http.url`. Its value uses the
+normalized current URI (`$uri`): percent-decoded, `.`/`..` resolved, and
+reflecting rewrites and internal redirects — not the original request URI.
+The query string is excluded, so secrets in query parameters are not stored
+in traces.
+
+`opentracing_tag http.url ...` overrides the default only on location
+spans (with `opentracing_trace_locations on`, the default): the request
+span always carries the default `http.url`, so the two spans can differ.
+Note that `$request_uri` includes the query string.
 
 ## Variables
 

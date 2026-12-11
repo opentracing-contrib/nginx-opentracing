@@ -17,6 +17,24 @@ import app_pb2_grpc as app_service
 import docker
 import grpc
 
+# Mock tracer wire format for the x-ot-span-context header: base64 of
+# little-endian uint64 trace_id, uint64 span_id, uint32 baggage count.
+INCOMING_TRACE_ID = 0x1111222233334444
+INCOMING_SPAN_ID = 0x5555666677778888
+
+
+def incoming_span_context_header():
+    blob = struct.pack("<QQI", INCOMING_TRACE_ID, INCOMING_SPAN_ID, 0)
+    return {"x-ot-span-context": base64.b64encode(blob).decode()}
+
+
+def has_incoming_reference(span):
+    return any(
+        ref["trace_id"] == f"{INCOMING_TRACE_ID:016x}"
+        and ref["span_id"] == f"{INCOMING_SPAN_ID:016x}"
+        for ref in span["references"]
+    )
+
 
 def get_docker_client():
     with warnings.catch_warnings():
@@ -423,6 +441,42 @@ class NginxOpenTracingTest(unittest.TestCase):
         self._stopEnvironment()
 
         self.assertEqual(len(self.nginx_traces), 2)
+
+    def testHttpUrlTagExcludesQueryString(self):
+        self.conn.request("GET", "/?token=supersecret")
+        response = self.conn.getresponse()
+        self.assertEqual(response.status, 200)
+        self._stopEnvironment()
+
+        self.assertEqual(len(self.nginx_traces), 2)
+        for span in self.nginx_traces:
+            http_url = span["tags"]["http.url"]
+            self.assertNotIn("?", http_url)
+            self.assertNotIn("token", http_url)
+            self.assertNotIn("supersecret", http_url)
+            self.assertTrue(http_url.endswith("/"))
+
+    def testUntrustedIncomingSpanIgnoredByDefault(self):
+        self.conn.request("GET", "/", headers=incoming_span_context_header())
+        response = self.conn.getresponse()
+        self.assertEqual(response.status, 200)
+        self._stopEnvironment()
+
+        self.assertEqual(len(self.nginx_traces), 2)
+        for span in self.nginx_traces:
+            self.assertFalse(has_incoming_reference(span))
+            self.assertNotEqual(
+                span["span_context"]["trace_id"], f"{INCOMING_TRACE_ID:016x}"
+            )
+
+    def testTrustedIncomingSpanUsedWhenEnabled(self):
+        self.conn.request("GET", "/trusted", headers=incoming_span_context_header())
+        response = self.conn.getresponse()
+        self.assertEqual(response.status, 200)
+        self._stopEnvironment()
+
+        self.assertEqual(len(self.nginx_traces), 2)
+        self.assertTrue(any(has_incoming_reference(span) for span in self.nginx_traces))
 
     def testGrpcPropagation(self):
         # Set up gRPC just for this test

@@ -81,6 +81,13 @@ http {
   # Enable tracing for all requests.
   opentracing on;
 
+  # Incoming trace headers are not used as the parent of NGINX's spans by
+  # default. Enable only when a traced service you control calls NGINX:
+  # opentracing_trust_incoming_span on;
+  # This only controls parent selection for NGINX's own spans: without
+  # opentracing_propagate_context in a location, NGINX still forwards
+  # client trace headers to the backend, which may use them.
+
   # Optionally, set additional tags.
   opentracing_tag http_user_agent $http_user_agent;
 
