@@ -3,12 +3,14 @@ import http.client
 import json
 import os
 import shutil
+import socket
 import stat
 import struct
 import subprocess
 import tempfile
 import time
 import unittest
+import uuid
 import warnings
 
 import app_pb2 as app_messages
@@ -60,10 +62,31 @@ class NginxOpenTracingTest(unittest.TestCase):
             stat.S_IRWXU | stat.S_IRWXG | stat.S_IRWXO,
         )
 
+        # Unique compose project and free host ports per run, so suites in
+        # parallel worktrees/sessions don't collide on container names,
+        # the default project name, or fixed ports 8080/8081.
+        self.project = f"environment-{os.getpid()}-{uuid.uuid4().hex[:8]}"
+        self.http_port = self._free_port()
+        self.grpc_port = self._free_port()
+        compose_env = {
+            **os.environ,
+            "NGINX_HTTP_PORT": str(self.http_port),
+            "NGINX_GRPC_PORT": str(self.grpc_port),
+        }
         self.environment_handle = subprocess.Popen(
-            ["docker", "compose", "up", "--wait", "--wait-timeout", "60"],
+            [
+                "docker",
+                "compose",
+                "-p",
+                self.project,
+                "up",
+                "--wait",
+                "--wait-timeout",
+                "60",
+            ],
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
+            env=compose_env,
         )
         self.running = True
         self.client = get_docker_client()
@@ -73,9 +96,15 @@ class NginxOpenTracingTest(unittest.TestCase):
         # TODO: replace with something better
         time.sleep(5)
 
-        self.conn = http.client.HTTPConnection("localhost", 8080, timeout=5)
+        self.conn = http.client.HTTPConnection("localhost", self.http_port, timeout=5)
 
         # The gRPC connection is created lazily by _setup_grpc.
+
+    @staticmethod
+    def _free_port():
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            sock.bind(("127.0.0.1", 0))
+            return sock.getsockname()[1]
 
     def wait_for_containers(self, expected_containers=None):
         if expected_containers is None:
@@ -84,8 +113,14 @@ class NginxOpenTracingTest(unittest.TestCase):
         timeout = time.time() + 120
         while True:
             try:
+                # Match only this run's containers (by compose project
+                # label), not names other parallel runs may also use.
                 containers = {
-                    c.name: c.status for c in self.client.containers.list(all=True)
+                    c.labels.get("com.docker.compose.service"): c.status
+                    for c in self.client.containers.list(
+                        all=True,
+                        filters={"label": f"com.docker.compose.project={self.project}"},
+                    )
                 }
 
                 ready = all(
@@ -132,7 +167,7 @@ class NginxOpenTracingTest(unittest.TestCase):
     def _setup_grpc(self):
         """Set up gRPC connection only when needed"""
         if self.grpcConn is None:
-            self.grpcConn = grpc.insecure_channel("localhost:8081")
+            self.grpcConn = grpc.insecure_channel(f"localhost:{self.grpc_port}")
             try:
                 grpc.channel_ready_future(self.grpcConn).result(timeout=10)
             except grpc.FutureTimeoutError as err:
@@ -175,7 +210,15 @@ class NginxOpenTracingTest(unittest.TestCase):
         if not getattr(self, "running", False):
             return
         self.running = False
-        subprocess.check_call(["docker", "compose", "down"])
+        subprocess.check_call(
+            [
+                "docker",
+                "compose",
+                "-p",
+                getattr(self, "project", "environment"),
+                "down",
+            ]
+        )
         stdout, stderr = self.environment_handle.communicate()
         self.environment_stdout = stdout
         self.environment_stderr = stderr
