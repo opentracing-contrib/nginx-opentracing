@@ -92,8 +92,12 @@ Spans also carry default tags, including `http.url`. Its value uses the
 normalized current URI (`$uri`): percent-decoded, `.`/`..` resolved, and
 reflecting rewrites and internal redirects — not the original request URI.
 The query string is excluded, so secrets in query parameters are not stored
-in traces. Override it with `opentracing_tag http.url ...` if you need a
-different value; note that `$request_uri` includes the query string.
+in traces.
+
+`opentracing_tag http.url ...` overrides the default only on location
+spans (with `opentracing_trace_locations on`, the default): the request
+span always carries the default `http.url`, so the two spans can differ.
+Note that `$request_uri` includes the query string.
 
 ## Variables
 
