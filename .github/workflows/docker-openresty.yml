@@ -50,6 +50,7 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+        if: github.event_name != 'pull_request'
 
       - name: Docker meta
         id: meta
@@ -71,7 +72,7 @@ jobs:
           file: Dockerfile-openresty
           platforms: ${{ matrix.platform }}
           pull: true
-          outputs: type=image,name=ghcr.io/opentracing-contrib/openresty,push-by-digest=true
+          outputs: ${{ github.event_name != 'pull_request' && 'type=image,name=ghcr.io/opentracing-contrib/openresty,push-by-digest=true' || 'type=docker' }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha,scope=openresty-${{ matrix.arch }}
           cache-to: type=gha,scope=openresty-${{ matrix.arch }},mode=max
@@ -82,9 +83,11 @@ jobs:
         run: |
           mkdir -p /tmp/digests
           echo "${{ steps.build.outputs.digest }}" > /tmp/digests/${{ matrix.arch }}
+        if: github.event_name != 'pull_request'
 
       - name: Upload digest
         uses: actions/upload-artifact@v7.0.2
+        if: github.event_name != 'pull_request'
         with:
           name: digests-${{ matrix.arch }}
           path: /tmp/digests/${{ matrix.arch }}
@@ -93,6 +96,7 @@ jobs:
 
   merge:
     name: Merge manifest
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     needs: build
