@@ -19,7 +19,7 @@ These instructions apply to the entire repository.
   `scratch` `export` stage → `ngx_http_opentracing_module.so`).
 - `Dockerfile`: multi-stage build (Debian default, Alpine via
   `BUILD_OS=alpine`; args `OPENTRACING_CPP_VERSION`, `JAEGER_CPP_VERSION`,
-  `GRPC_VERSION`, `ZIPKIN_CPP_VERSION`, `DATADOG_VERSION`).
+  `ZIPKIN_CPP_VERSION`, `DATADOG_VERSION`).
 - `Dockerfile-openresty`: OpenResty image build (module via
   `--add-dynamic-module=/src/opentracing`).
 
