@@ -38,7 +38,7 @@ workflows:
     '.github/workflows/lint.yml':
         - 'actions/checkout@v7.0.1'
         - 'davidanson/markdownlint-cli2-action@v25.1.0'
-        - 'jdx/jactionlint@v2.7.1'
+        - 'jdx/arbitre@v3.0.0'
         - 'jdx/mise-action@v5.6.0'
     '.github/workflows/scorecard.yml':
         - 'actions/checkout@v7.0.1'
@@ -133,9 +133,9 @@ dependencies:
         commit: 'sha1-819595899d1cfe1cc8699600736abce75d59edb3'
         owner_id: 9919
         repo_id: 259445878
-    'jdx/jactionlint@v2.7.1':
-        ref: 'v2.7.1'
-        commit: 'sha1-78d575f30adb2ba976bff105df28d1c152f2b14e'
+    'jdx/arbitre@v3.0.0':
+        ref: 'v3.0.0'
+        commit: 'sha1-89e2bcc95c89e7d4509061a19636c436f808a726'
         owner_id: 216188
         repo_id: 1404951382
         uses:
